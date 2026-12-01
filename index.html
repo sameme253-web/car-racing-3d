@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Asphalt Nitro 3D - Fixed</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+        body { overflow: hidden; background: #000; font-family: 'Segoe UI', sans-serif; touch-action: none; }
+        canvas { width: 100vw; height: 100vh; display: block; }
+        
+        #hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+        .top-bar { display: flex; justify-content: space-between; padding: 15px 25px; color: #fff; text-shadow: 0 2px 10px rgba(0,255,255,0.8); }
+        .speed-box { background: rgba(0, 15, 30, 0.75); border: 2px solid #00f3ff; border-radius: 12px; padding: 8px 18px; text-align: center; }
+        #speed-val { font-size: 30px; font-weight: 900; color: #00f3ff; }
+        .nitro-bar-wrap { width: 200px; height: 16px; background: rgba(255,255,255,0.2); border-radius: 10px; overflow: hidden; border: 1px solid #ff007f; margin-top: 6px; }
+        #nitro-fill { width: 100%; height: 100%; background: linear-gradient(90deg, #ff007f, #00f3ff); }
+
+        .controls { position: fixed; bottom: 20px; left: 0; right: 0; display: flex; justify-content: space-between; padding: 0 20px; pointer-events: none; z-index: 10; }
+        .steer-group, .pedal-group { display: flex; gap: 14px; align-items: flex-end; pointer-events: auto; }
+        .btn {
+            background: rgba(15, 25, 45, 0.8); border: 2px solid rgba(255,255,255,0.5);
+            color: #fff; font-weight: bold; border-radius: 50%; display: flex;
+            align-items: center; justify-content: center; touch-action: none; cursor: pointer;
+        }
+        .btn.active { transform: scale(0.92); background: rgba(0, 243, 255, 0.5); border-color: #00f3ff; }
+        .steer-btn { width: 72px; height: 72px; font-size: 28px; }
+        .pedal-btn { border-radius: 16px; width: 75px; }
+        #btn-brake { height: 80px; border-color: #ff2a55; color: #ff2a55; }
+        #btn-gas { height: 110px; border-color: #00ff88; color: #00ff88; }
+        #btn-nitro { width: 68px; height: 68px; border-color: #ff007f; background: rgba(255,0,127,0.35); font-size: 13px; }
+
+        #menu {
+            position: fixed; inset: 0; background: radial-gradient(circle at center, #0a192f 0%, #02060d 100%);
+            display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; z-index: 20;
+        }
+        #menu h1 { font-size: 34px; letter-spacing: 2px; color: #00f3ff; text-shadow: 0 0 20px #00f3ff; margin-bottom: 10px; text-align: center; }
+        .mode-btn {
+            margin: 10px; padding: 14px 32px; font-size: 18px; font-weight: bold;
+            border: none; border-radius: 30px; cursor: pointer; color: #000;
+            background: linear-gradient(90deg, #00f3ff, #00ff88); box-shadow: 0 0 15px rgba(0,243,255,0.6);
+        }
+    </style>
+</head>
+<body>
+
+<div id="menu">
+    <h1>NITRO OVERDRIVE 3D</h1>
+    <p style="margin-bottom: 20px; color: #8892b0;">Asphalt Style Physics • Ramps • Nitro Boost</p>
+    <button class="mode-btn" onclick="startGame('offline')">OFFLINE CAREER RACE</button>
+    <button class="mode-btn" style="background: linear-gradient(90deg, #ff007f, #ff8800); color: #fff;" onclick="startGame('online')">ONLINE MULTIPLAYER (ROOM)</button>
+</div>
+
+<div id="hud" style="display: none;">
+    <div class="top-bar">
+        <div class="speed-box">
+            <div id="speed-val">0</div>
+            <div style="font-size: 12px; letter-spacing: 1px;">KM/H</div>
+        </div>
+        <div style="text-align: right;">
+            <div id="mode-label" style="font-weight: bold; color: #00ff88;">OFFLINE MODE</div>
+            <div class="nitro-bar-wrap"><div id="nitro-fill"></div></div>
+            <div style="font-size: 11px; margin-top: 4px; color: #ff007f;">NITRO BOOST</div>
+        </div>
+    </div>
+
+    <div class="controls">
+        <div class="steer-group">
+            <div class="btn steer-btn" id="btn-left">◀</div>
+            <div class="btn steer-btn" id="btn-right">▶</div>
+        </div>
+        <div class="pedal-group">
+            <div class="btn" id="btn-nitro">NITRO</div>
+            <div class="btn pedal-btn" id="btn-brake">BRAKE</div>
+            <div class="btn pedal-btn" id="btn-gas">RACE</div>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/cannon.js/0.6.2/cannon.min.js"></script>
+
+<script>
+let scene, camera, renderer, world;
+let carBody, carMesh, rivals = [];
+let nitro = 100, isPlaying = false, currentSpeed = 0, carAngle = 0;
+
+const input = { forward: false, backward: false, left: false, right: false, nitro: false };
+
+function init() {
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x091326);
+    scene.fog = new THREE.FogExp2(0x091326, 0.0022);
+
+    camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 1000);
+    renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    document.body.appendChild(renderer.domElement);
+
+    const hemiLight = new THREE.HemisphereLight(0x00f3ff, 0x111122, 1.2);
+    scene.add(hemiLight);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.3);
+    dirLight.position.set(50, 120, 50);
+    scene.add(dirLight);
+
+    // Zero-friction Physics World
+    world = new CANNON.World();
+    world.gravity.set(0, -25, 0);
+    const slipperyMat = new CANNON.Material("slippery");
+    const contactMat = new CANNON.ContactMaterial(slipperyMat, slipperyMat, { friction: 0.0, restitution: 0.1 });
+    world.addContactMaterial(contactMat);
+
+    buildHighwayMap(slipperyMat);
+    buildPlayerCar(slipperyMat);
+    spawnRivals();
+    setupControls();
+    animate();
+}
+
+function buildHighwayMap(mat) {
+    const groundBody = new CANNON.Body({ mass: 0, material: mat });
+    groundBody.addShape(new CANNON.Plane());
+    groundBody.quaternion.setFromAxisAngle(new CANNON.Vec3(1, 0, 0), -Math.PI / 2);
+    world.addBody(groundBody);
+
+    const road = new THREE.Mesh(
+        new THREE.PlaneGeometry(44, 6000),
+        new THREE.MeshStandardMaterial({ color: 0x181c24, roughness: 0.4, metalness: 0.2 })
+    );
+    road.rotation.x = -Math.PI / 2;
+    scene.add(road);
+
+    for (let z = -2800; z < 2800; z += 40) {
+        const line = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 15), new THREE.MeshBasicMaterial({ color: 0x00f3ff }));
+        line.rotation.x = -Math.PI / 2;
+        line.position.set(0, 0.05, z);
+        scene.add(line);
+
+        [-21, 21].forEach(x => {
+            const post = new THREE.Mesh(
+                new THREE.BoxGeometry(0.8, 3.5, 0.8),
+                new THREE.MeshBasicMaterial({ color: x < 0 ? 0xff007f : 0x00f3ff })
+            );
+            post.position.set(x, 1.75, z);
+            scene.add(post);
+        });
+    }
+
+    // Stunt Ramps
+    [-250, -700, -1200, -1800].forEach((zPos, idx) => {
+        const rampBody = new CANNON.Body({ mass: 0, material: mat });
+        rampBody.addShape(new CANNON.Box(new CANNON.Vec3(7, 0.5, 14)));
+        rampBody.position.set(idx % 2 === 0 ? -7 : 7, 1.6, zPos);
+        rampBody.quaternion.setFromAxisAngle(new CANNON.Vec3(1, 0, 0), 0.22);
+        world.addBody(rampBody);
+
+        const rampMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(14, 1, 28),
+            new THREE.MeshStandardMaterial({ color: 0xff007f, emissive: 0x550022 })
+        );
+        rampMesh.position.copy(rampBody.position);
+        rampMesh.quaternion.copy(rampBody.quaternion);
+        scene.add(rampMesh);
+    });
+}
+
+function buildPlayerCar(mat) {
+    carBody = new CANNON.Body({ mass: 1200, material: mat, fixedRotation: true });
+    carBody.addShape(new CANNON.Box(new CANNON.Vec3(1.1, 0.5, 2.3)));
+    carBody.position.set(0, 1.2, 100);
+    world.addBody(carBody);
+
+    carMesh = new THREE.Group();
+    const mainChassis = new THREE.Mesh(
+        new THREE.BoxGeometry(2.2, 0.8, 4.6),
+        new THREE.MeshStandardMaterial({ color: 0x00f3ff, metalness: 0.8, roughness: 0.15 })
+    );
+    carMesh.add(mainChassis);
+
+    const cabin = new THREE.Mesh(
+        new THREE.BoxGeometry(1.7, 0.65, 2.2),
+        new THREE.MeshStandardMaterial({ color: 0x050510, metalness: 0.9, roughness: 0.1 })
+    );
+    cabin.position.set(0, 0.65, -0.2);
+    carMesh.add(cabin);
+
+    const spoiler = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.15, 0.5), new THREE.MeshStandardMaterial({ color: 0x111111 }));
+    spoiler.position.set(0, 0.7, 2.1);
+    carMesh.add(spoiler);
+
+    scene.add(carMesh);
+}
+
+function spawnRivals() {
+    const colors = [0xff2a55, 0xffaa00, 0x00ff88];
+    for (let i = 0; i < 3; i++) {
+        const rMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(2.2, 0.9, 4.5),
+            new THREE.MeshStandardMaterial({ color: colors[i], metalness: 0.7, roughness: 0.2 })
+        );
+        rMesh.position.set((i - 1) * 7, 1, 60 - i * 25);
+        scene.add(rMesh);
+        rivals.push({ mesh: rMesh, speed: 50 + i * 7 });
+    }
+}
+
+function setupControls() {
+    const bindBtn = (id, key) => {
+        const el = document.getElementById(id);
+        const start = (e) => { e.preventDefault(); input[key] = true; el.classList.add('active'); };
+        const end = (e) => { e.preventDefault(); input[key] = false; el.classList.remove('active'); };
+        el.addEventListener('touchstart', start, { passive: false });
+        el.addEventListener('touchend', end, { passive: false });
+        el.addEventListener('touchcancel', end, { passive: false });
+        el.addEventListener('mousedown', start);
+        el.addEventListener('mouseup', end);
+        el.addEventListener('mouseleave', end);
+    };
+    bindBtn('btn-gas', 'forward');
+    bindBtn('btn-brake', 'backward');
+    bindBtn('btn-left', 'left');
+    bindBtn('btn-right', 'right');
+    bindBtn('btn-nitro', 'nitro');
+}
+
+function startGame(mode) {
+    document.getElementById('menu').style.display = 'none';
+    document.getElementById('hud').style.display = 'block';
+    document.getElementById('mode-label').innerText = mode === 'online' ? 'ONLINE ROOM: #ASPHALT-99' : 'OFFLINE CAREER';
+    isPlaying = true;
+}
+
+function updatePhysics() {
+    if (!isPlaying) return;
+
+    const maxSpeed = (input.nitro && nitro > 1 && input.forward) ? 115 : 75;
+
+    if (input.forward) {
+        currentSpeed = Math.min(maxSpeed, currentSpeed + (input.nitro && nitro > 1 ? 1.8 : 0.9));
+    } else if (input.backward) {
+        currentSpeed = Math.max(-25, currentSpeed - 1.5);
+    } else {
+        currentSpeed *= 0.985;
+        if (Math.abs(currentSpeed) < 0.2) currentSpeed = 0;
+    }
+
+    if (input.nitro && nitro > 1 && input.forward) {
+        nitro = Math.max(0, nitro - 0.6);
+        camera.fov = THREE.MathUtils.lerp(camera.fov, 82, 0.1);
+    } else {
+        nitro = Math.min(100, nitro + 0.2);
+        camera.fov = THREE.MathUtils.lerp(camera.fov, 65, 0.1);
+    }
+    camera.updateProjectionMatrix();
+    document.getElementById('nitro-fill').style.width = nitro + '%';
+
+    // Smooth Steering
+    if (Math.abs(currentSpeed) > 1) {
+        const turnDir = (input.left ? 1 : 0) - (input.right ? 1 : 0);
+        carAngle += turnDir * 0.032 * (currentSpeed > 0 ? 1 : -1);
+    }
+
+    // Apply Velocity directly to Physics Body (preserves gravity & ramp jumps!)
+    carBody.velocity.x = -Math.sin(carAngle) * currentSpeed;
+    carBody.velocity.z = -Math.cos(carAngle) * currentSpeed;
+
+    // Loop road if reached end
+    if (carBody.position.z < -2500) carBody.position.z = 2500;
+
+    // Keep inside walls
+    if (carBody.position.x < -19) carBody.position.x = -19;
+    if (carBody.position.x > 19) carBody.position.x = 19;
+
+    // Sync Visual Car
+    carMesh.position.copy(carBody.position);
+    carMesh.rotation.y = carAngle;
+
+    // Chase Camera
+    const camX = carMesh.position.x + Math.sin(carAngle) * 10;
+    const camZ = carMesh.position.z + Math.cos(carAngle) * 10;
+    camera.position.lerp(new THREE.Vector3(camX, carMesh.position.y + 4.5, camZ), 0.15);
+    camera.lookAt(carMesh.position.x - Math.sin(carAngle) * 8, carMesh.position.y + 1.5, carMesh.position.z - Math.cos(carAngle) * 8);
+
+    document.getElementById('speed-val').innerText = Math.round(Math.abs(currentSpeed) * 3.2);
+
+    rivals.forEach(r => {
+        r.mesh.position.z -= r.speed * 0.016;
+        if (r.mesh.position.z < carMesh.position.z - 250) r.mesh.position.z = carMesh.position.z + 120;
+    });
+}
+
+function animate() {
+    requestAnimationFrame(animate);
+    world.step(1 / 60);
+    updatePhysics();
+    renderer.render(scene, camera);
+}
+
+window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+init();
+</script>
+</body>
+</html>
